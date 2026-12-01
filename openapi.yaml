@@ -2,19 +2,110 @@ openapi: 3.0.3
 info:
   title: RSO Events API
   version: 1.0.0
-  description: MVP API for student squads events management.
+  description: API for student squads events management (RSO Novosibirsk).
 servers:
+  - url: https://rso-nsk.ru.tuna.am
   - url: http://localhost:8080
+    description: Local dev
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:   { type: string }
+        message: { type: string }
+
+    TokenPair:
+      type: object
+      properties:
+        access_token:  { type: string }
+        refresh_token: { type: string }
+
+    User:
+      type: object
+      properties:
+        id:                   { type: integer }
+        email:                { type: string, format: email }
+        last_name:            { type: string }
+        first_name:           { type: string }
+        middle_name:          { type: string }
+        phone:                { type: string }
+        role:                 { type: string, enum: [user, hq_staff, local_admin, regional_admin, superadmin] }
+        member_card_number:   { type: string }
+        member_card_location: { type: string, enum: [with_user, in_hq] }
+        unit_id:              { type: integer, nullable: true }
+        is_blocked:           { type: boolean }
+
+    Event:
+      type: object
+      properties:
+        id:                 { type: integer }
+        title:              { type: string }
+        description:        { type: string }
+        location:           { type: string }
+        event_date:         { type: string, format: date }
+        start_time:         { type: string }
+        level_code:         { type: string, enum: [local, regional, national] }
+        type_code:          { type: string }
+        participation_mode: { type: string, enum: [open, participants_only, spectators_only] }
+        max_participants:   { type: integer, nullable: true }
+        max_spectators:     { type: integer, nullable: true }
+        status:             { type: string, enum: [published, cancelled] }
+        is_registration_closed: { type: boolean }
+
+    HQStaffRequest:
+      type: object
+      properties:
+        id:           { type: integer }
+        user_id:      { type: integer }
+        hq_id:        { type: integer }
+        position_id:  { type: integer }
+        status:       { type: string, enum: [pending, approved, rejected] }
+
+    Notification:
+      type: object
+      properties:
+        id:         { type: integer }
+        type:       { type: string }
+        title:      { type: string }
+        body:       { type: string }
+        is_read:    { type: boolean }
+        created_at: { type: string, format: date-time }
+
+security:
+  - bearerAuth: []
+
 paths:
+
+  # ── System ──────────────────────────────────────────────────────────────────
   /healthz:
     get:
       summary: Health check
+      security: []
+      tags: [System]
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+  # ── Auth ────────────────────────────────────────────────────────────────────
   /api/v1/auth/register:
     post:
       summary: Register new user
+      security: []
+      tags: [Auth]
       requestBody:
         required: true
         content:
@@ -23,17 +114,37 @@ paths:
               type: object
               required: [email, password, last_name, first_name]
               properties:
-                email: { type: string, format: email }
-                password: { type: string }
-                last_name: { type: string }
-                first_name: { type: string }
-                middle_name: { type: string }
+                email:                { type: string, format: email }
+                password:             { type: string, minLength: 8 }
+                last_name:            { type: string }
+                first_name:           { type: string }
+                middle_name:          { type: string }
+                phone:                { type: string }
+                member_card_number:   { type: string }
+                member_card_location: { type: string, enum: [with_user, in_hq] }
+                unit_id:              { type: integer, nullable: true }
+                unit_position_id:     { type: integer, nullable: true }
+                hq_id:                { type: integer, nullable: true }
+                hq_position_id:       { type: integer, nullable: true }
       responses:
         "201":
           description: Created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/TokenPair"
+                  - type: object
+                    properties:
+                      user_id: { type: integer }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: Email already taken }
+
   /api/v1/auth/login:
     post:
       summary: Login by email and password
+      security: []
+      tags: [Auth]
       requestBody:
         required: true
         content:
@@ -42,14 +153,22 @@ paths:
               type: object
               required: [email, password]
               properties:
-                email: { type: string, format: email }
+                email:    { type: string, format: email }
                 password: { type: string }
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "401": { description: Wrong credentials }
+        "429": { description: Too many attempts }
+
   /api/v1/auth/refresh:
     post:
       summary: Refresh access and refresh tokens
+      security: []
+      tags: [Auth]
       requestBody:
         required: true
         content:
@@ -62,12 +181,16 @@ paths:
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "401": { description: Token expired or invalid }
+
   /api/v1/auth/logout:
     post:
       summary: Logout and revoke tokens
-      security: [{ bearerAuth: [] }]
+      tags: [Auth]
       requestBody:
-        required: false
         content:
           application/json:
             schema:
@@ -77,9 +200,295 @@ paths:
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: logged_out }
+
+  /api/v1/auth/verify-email:
+    post:
+      summary: Verify email with code
+      security: []
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, code]
+              properties:
+                user_id: { type: integer }
+                code:    { type: string }
+      responses:
+        "200": { description: Verified }
+        "400": { description: Invalid code }
+
+  /api/v1/auth/resend-code:
+    post:
+      summary: Resend email verification code
+      security: []
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, email]
+              properties:
+                user_id: { type: integer }
+                email:   { type: string, format: email }
+      responses:
+        "200": { description: Sent }
+
+  /api/v1/auth/forgot-password:
+    post:
+      summary: Send password reset code to email
+      security: []
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "200": { description: Sent }
+
+  /api/v1/auth/reset-password:
+    post:
+      summary: Reset password using code from email
+      security: []
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code, new_password]
+              properties:
+                email:        { type: string, format: email }
+                code:         { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        "200": { description: Password reset }
+        "400": { description: Invalid code or data }
+
+  # ── Profile ─────────────────────────────────────────────────────────────────
+  /api/v1/me:
+    get:
+      summary: Current user profile
+      tags: [Profile]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+    put:
+      summary: Update profile
+      tags: [Profile]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [last_name, first_name]
+              properties:
+                last_name:            { type: string }
+                first_name:           { type: string }
+                middle_name:          { type: string }
+                phone:                { type: string }
+                member_card_number:   { type: string }
+                member_card_location: { type: string, enum: [with_user, in_hq] }
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+    delete:
+      summary: Delete account
+      tags: [Profile]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200": { description: Deleted }
+        "403": { description: Wrong password }
+
+  /api/v1/me/registrations:
+    get:
+      summary: Current user event registrations
+      tags: [Profile]
+      responses:
+        "200": { description: List of registrations }
+
+  /api/v1/me/hq_units:
+    get:
+      summary: HQ units where current user is staff
+      tags: [Profile]
+      responses:
+        "200": { description: List of units }
+
+  /api/v1/me/avatar:
+    post:
+      summary: Upload avatar (base64)
+      tags: [Profile]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [avatar_base64]
+              properties:
+                avatar_base64: { type: string, description: "Base64-encoded image, max ~2MB" }
+      responses:
+        "200": { description: Saved }
+    get:
+      summary: Get current user avatar
+      tags: [Profile]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  avatar_base64: { type: string }
+    delete:
+      summary: Delete avatar
+      tags: [Profile]
+      responses:
+        "200": { description: Deleted }
+
+  /api/v1/me/password:
+    put:
+      summary: Change password
+      tags: [Profile]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [old_password, new_password]
+              properties:
+                old_password: { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        "200": { description: Changed }
+        "403": { description: Wrong current password }
+
+  /api/v1/me/email/change:
+    post:
+      summary: Request email change (sends code to new email)
+      tags: [Profile]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_email]
+              properties:
+                new_email: { type: string, format: email }
+      responses:
+        "200": { description: Code sent }
+        "409": { description: Email already taken }
+
+  /api/v1/me/email/confirm:
+    post:
+      summary: Confirm email change with code
+      tags: [Profile]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        "200": { description: Email changed }
+        "400": { description: Invalid code }
+
+  /api/v1/me/position/change:
+    post:
+      summary: Request position change
+      tags: [Profile]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [position_id]
+              properties:
+                position_id:   { type: integer }
+                position_code: { type: string }
+                position_name: { type: string }
+                unit_id:       { type: integer, nullable: true }
+                unit_name:     { type: string }
+                hq_name:       { type: string }
+      responses:
+        "200": { description: "applied or pending_review" }
+
+  /api/v1/me/fcm-token:
+    post:
+      summary: Save FCM push token
+      tags: [Profile]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "200": { description: Saved }
+
+  /api/v1/portfolio:
+    get:
+      summary: Current user portfolio (upcoming + attended events)
+      tags: [Profile]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:  { type: integer }
+                  upcoming: { type: array, items: { $ref: "#/components/schemas/Event" } }
+                  attended: { type: array, items: { $ref: "#/components/schemas/Event" } }
+
+  # ── Events ───────────────────────────────────────────────────────────────────
   /api/v1/events:
     get:
-      summary: List events
+      summary: List events (public)
+      security: []
+      tags: [Events]
       parameters:
         - in: query
           name: level
@@ -93,36 +502,182 @@ paths:
       responses:
         "200":
           description: OK
-  /api/v1/me:
-    get:
-      summary: Current user profile
-      security: [{ bearerAuth: [] }]
-      responses:
-        "200":
-          description: OK
-  /api/v1/portfolio:
-    get:
-      summary: Current user portfolio stats
-      security: [{ bearerAuth: [] }]
-      responses:
-        "200":
-          description: OK
-  /api/v1/events/{eventID}/register:
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Event" }
     post:
-      summary: Register current user for event
-      security: [{ bearerAuth: [] }]
+      summary: Create event (admin only)
+      tags: [Events]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, event_date, start_time]
+              properties:
+                title:              { type: string }
+                description:        { type: string }
+                location:           { type: string }
+                event_date:         { type: string, format: date }
+                start_time:         { type: string }
+                level_code:         { type: string, enum: [local, regional, national], default: local }
+                type_code:          { type: string, default: other }
+                participation_mode: { type: string, enum: [open, participants_only, spectators_only], default: open }
+                max_participants:   { type: integer, nullable: true }
+                max_spectators:     { type: integer, nullable: true }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_id: { type: integer }
+        "403": { description: Insufficient permissions }
+
+  /api/v1/events/{eventID}:
+    put:
+      summary: Update event (admin only)
+      tags: [Events]
+      parameters:
+        - in: path
+          name: eventID
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:              { type: string }
+                description:        { type: string }
+                location:           { type: string }
+                event_date:         { type: string, format: date }
+                start_time:         { type: string }
+                level_code:         { type: string }
+                type_code:          { type: string }
+                participation_mode: { type: string }
+                max_participants:   { type: integer, nullable: true }
+      responses:
+        "200": { description: Updated }
+        "403": { description: Insufficient permissions }
+
+  /api/v1/events/{eventID}/cancel:
+    post:
+      summary: Cancel event (admin only)
+      tags: [Events]
       parameters:
         - in: path
           name: eventID
           required: true
           schema: { type: integer }
       responses:
+        "200": { description: Cancelled }
+        "403": { description: Insufficient permissions }
+
+  /api/v1/events/{eventID}/banner:
+    post:
+      summary: Upload event banner (admin only)
+      tags: [Events]
+      parameters:
+        - in: path
+          name: eventID
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, description: Base64-encoded image }
+      responses:
+        "200": { description: Saved }
+        "403": { description: Insufficient permissions }
+    get:
+      summary: Get event banner
+      tags: [Events]
+      parameters:
+        - in: path
+          name: eventID
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  image: { type: string, description: Base64-encoded image }
+
+  /api/v1/events/{eventID}/register:
+    post:
+      summary: Register current user for event
+      tags: [Events]
+      parameters:
+        - in: path
+          name: eventID
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                participation_type: { type: string, enum: [participant, spectator] }
+      responses:
         "201":
-          description: Created
+          description: Registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registration_id: { type: integer }
+                  qr_code:         { type: string, format: uuid }
+        "409": { description: Already registered or registration closed }
+
+  /api/v1/events/{eventID}/quotas:
+    post:
+      summary: Set unit quota for event (admin only)
+      tags: [Events]
+      parameters:
+        - in: path
+          name: eventID
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [unit_id]
+              properties:
+                unit_id:         { type: integer }
+                max_participants: { type: integer, nullable: true }
+                max_spectators:   { type: integer, nullable: true }
+      responses:
+        "200": { description: OK }
+        "403": { description: Insufficient permissions }
+
+  # ── Attendance ───────────────────────────────────────────────────────────────
   /api/v1/attendance/scan:
     post:
-      summary: Mark attendance by QR UUID
-      security: [{ bearerAuth: [] }]
+      summary: Mark attendance by QR code (admin/staff only)
+      tags: [Attendance]
       requestBody:
         required: true
         content:
@@ -134,10 +689,311 @@ paths:
                 qr_code: { type: string, format: uuid }
       responses:
         "200":
+          description: Attendance marked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:          { type: string }
+                  registration_id: { type: integer }
+                  user:
+                    type: object
+                    properties:
+                      user_id:              { type: integer }
+                      full_name:            { type: string }
+                      avatar_base64:        { type: string }
+                      unit_name:            { type: string }
+                      hq_name:              { type: string }
+                      position_name:        { type: string }
+                      phone:                { type: string }
+                      member_card_number:   { type: string }
+                      member_card_location: { type: string }
+                  event:
+                    type: object
+                    properties:
+                      title:      { type: string }
+                      event_date: { type: string }
+        "400": { description: Invalid QR format }
+        "403": { description: Insufficient permissions }
+        "404": { description: Registration not found }
+        "409": { description: Already attended }
+
+  # ── References ───────────────────────────────────────────────────────────────
+  /api/v1/hqs:
+    get:
+      summary: List headquarters
+      security: []
+      tags: [References]
+      responses:
+        "200": { description: List of HQs }
+
+  /api/v1/hqs/{hqID}/units:
+    get:
+      summary: List units by HQ
+      security: []
+      tags: [References]
+      parameters:
+        - in: path
+          name: hqID
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: List of units }
+
+  /api/v1/positions:
+    get:
+      summary: List unit positions
+      security: []
+      tags: [References]
+      responses:
+        "200": { description: List of positions }
+
+  /api/v1/hq_positions:
+    get:
+      summary: List HQ staff positions
+      security: []
+      tags: [References]
+      responses:
+        "200": { description: List of HQ positions }
+
+  /api/v1/units/{unitID}/members:
+    get:
+      summary: List unit members
+      tags: [References]
+      parameters:
+        - in: path
+          name: unitID
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: List of members
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/User" }
+
+  # ── HQ Staff requests ────────────────────────────────────────────────────────
+  /api/v1/hq_staff/request:
+    post:
+      summary: Submit HQ staff position request
+      tags: [HQ Staff]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hq_id, hq_position_id]
+              properties:
+                hq_id:         { type: integer }
+                hq_position_id: { type: integer }
+                hq_name:       { type: string }
+                position_name: { type: string }
+      responses:
+        "201":
+          description: Submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_id: { type: integer }
+                  status:     { type: string, example: pending }
+
+  /api/v1/hq_staff/pending:
+    get:
+      summary: List pending HQ staff requests (admin only)
+      tags: [HQ Staff]
+      parameters:
+        - in: query
+          name: hq_id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
           description: OK
-components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/HQStaffRequest" }
+
+  /api/v1/hq_staff/{id}/review:
+    post:
+      summary: Approve or reject HQ staff request (admin only)
+      tags: [HQ Staff]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              properties:
+                approved: { type: boolean }
+                comment:  { type: string }
+      responses:
+        "200": { description: "approved or rejected" }
+        "409": { description: Position already taken }
+
+  /api/v1/hq_staff/check_position:
+    get:
+      summary: Check if HQ position is available
+      tags: [HQ Staff]
+      parameters:
+        - in: query
+          name: hq_id
+          required: true
+          schema: { type: integer }
+        - in: query
+          name: position_id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available: { type: boolean }
+
+  # ── Admin ────────────────────────────────────────────────────────────────────
+  /api/v1/admin/users:
+    get:
+      summary: List all users (admin only)
+      tags: [Admin]
+      parameters:
+        - in: query
+          name: search
+          schema: { type: string }
+        - in: query
+          name: blocked
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/User" }
+
+  /api/v1/admin/users/{userID}/block:
+    post:
+      summary: Block user (admin only)
+      tags: [Admin]
+      parameters:
+        - in: path
+          name: userID
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        "200": { description: Blocked }
+        "403": { description: Insufficient permissions }
+
+  /api/v1/admin/users/{userID}/unblock:
+    post:
+      summary: Unblock user (admin only)
+      tags: [Admin]
+      parameters:
+        - in: path
+          name: userID
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Unblocked }
+        "403": { description: Insufficient permissions }
+
+  /api/v1/admin/position-requests:
+    get:
+      summary: List pending position change requests (admin only)
+      tags: [Admin]
+      responses:
+        "200": { description: List of requests }
+
+  /api/v1/admin/position-requests/{id}/review:
+    post:
+      summary: Approve or reject position change request (admin only)
+      tags: [Admin]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              properties:
+                approved: { type: boolean }
+                comment:  { type: string }
+      responses:
+        "200": { description: Reviewed }
+        "403": { description: Insufficient permissions }
+
+  # ── Notifications ─────────────────────────────────────────────────────────────
+  /api/v1/notifications:
+    get:
+      summary: List notifications for current user
+      tags: [Notifications]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Notification" }
+
+  /api/v1/notifications/unread:
+    get:
+      summary: Count unread notifications
+      tags: [Notifications]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unread: { type: integer }
+
+  /api/v1/notifications/read_all:
+    post:
+      summary: Mark all notifications as read
+      tags: [Notifications]
+      responses:
+        "200": { description: OK }
+
+  /api/v1/notifications/{id}/read:
+    post:
+      summary: Mark one notification as read
+      tags: [Notifications]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: OK }

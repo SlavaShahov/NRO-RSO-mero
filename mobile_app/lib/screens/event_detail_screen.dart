@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:async';
 import 'dart:typed_data';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -24,8 +24,9 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
   String? _error;
   Timer? _timer;
   Duration _remaining = Duration.zero;
-  Uint8List? _bannerBytes; // кеш декодированного баннера — избегаем base64Decode каждую секунду
   bool _timerStarted = false;
+  Uint8List? _bannerBytes; // кеш декодированного баннера
+  String? _lastBannerB64;  // последний обработанный b64
   bool _qrLoaded = false;
 
   @override
@@ -135,7 +136,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
     height: 200,
     decoration: const BoxDecoration(
       gradient: LinearGradient(
-        colors: [Color(0xFF6B8F2E), Color(0xFF3B82F6)],
+        colors: [Color(0xFF8A9A4A), Color(0xFFA7BD6A)],
         begin: Alignment.topLeft, end: Alignment.bottomRight,
       ),
     ),
@@ -154,12 +155,13 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
       if (event.hasRegistration && !_qrLoaded && !_loadingQr) {
         _loadExistingQr(event.id);
       }
-      // Декодируем баннер один раз при первом открытии
-      if (_bannerBytes == null &&
-          event.bannerBase64 != null && event.bannerBase64!.isNotEmpty) {
+      // Декодируем баннер только если он изменился
+      if (event.bannerBase64 != null &&
+          event.bannerBase64!.isNotEmpty &&
+          event.bannerBase64 != _lastBannerB64) {
+        _lastBannerB64 = event.bannerBase64;
         try {
-          final decoded = base64Decode(event.bannerBase64!);
-          if (mounted) setState(() => _bannerBytes = decoded);
+          _bannerBytes = base64Decode(event.bannerBase64!);
         } catch (_) {}
       }
     });
@@ -197,7 +199,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
               height: 200,
               width: double.infinity,
               fit: BoxFit.cover,
-              gaplessPlayback: true, // предотвращает мерцание при rebuild
+              gaplessPlayback: true,
               errorBuilder: (_, __, ___) => _defaultBanner(),
             )
                 : _defaultBanner(),

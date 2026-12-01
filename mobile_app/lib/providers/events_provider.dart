@@ -75,6 +75,8 @@ class EventsProvider extends ChangeNotifier {
             maxParticipants: e.maxParticipants,
             participantsCount: e.participantsCount,
             userRegistrationStatus: existing.userRegistrationStatus,
+            // Сохраняем баннер — с сервера он может не прийти повторно
+            bannerBase64: e.bannerBase64 ?? existing.bannerBase64,
           );
         }
         return e;
@@ -124,6 +126,7 @@ class EventsProvider extends ChangeNotifier {
             ? old.participantsCount + 1
             : old.participantsCount,
         userRegistrationStatus: status,
+        bannerBase64: old.bannerBase64, // сохраняем баннер
       );
     }
     // Увеличиваем счётчик — ProfileScreen подхватит изменение
